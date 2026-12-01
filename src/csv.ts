@@ -6,7 +6,7 @@ const protocols: Protocol[] = ['TCP', 'UDP', 'ICMP', 'ANY']
 const profiles = ['Any', 'Domain', 'Private', 'Public'] as const
 
 export const BASE_FIELDS = ['name', 'source', 'destination', 'service', 'ports', 'action', 'direction'] as const
-const EXTRA_FIELDS: ColKey[] = ['logging', 'priority', 'profile', 'program', 'zone', 'scope', 'notes', 'srcZone', 'dstZone', 'permanent', 'routerosChain']
+const EXTRA_FIELDS: ColKey[] = ['logging', 'priority', 'profile', 'program', 'zone', 'scope', 'notes', 'srcZone', 'dstZone', 'permanent', 'routerosChain', 'scheduleEnabled', 'scheduleDays', 'scheduleStart', 'scheduleEnd']
 const FIELD_LOOKUP = new Map<string, string>([...BASE_FIELDS, ...EXTRA_FIELDS, 'enabled'].map((f) => [f.toLowerCase(), f]))
 
 // Enabled stays last so older headerless target-specific rows keep their column positions.
@@ -16,6 +16,15 @@ const splitLine = (line: string): string[] =>
   line.split(/\t|;|,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((c) => c.trim().replace(/^"|"$/g, '').replace(/""/g, '"'))
 
 const truthy = (v: string | undefined, fallback: boolean) => (v === undefined || v === '' ? fallback : /^(true|yes|y|1|on|x)$/i.test(v.trim()))
+
+export class CsvScheduleError extends Error {}
+
+const scheduleEnabled = (value: string | undefined, fallback: boolean): boolean => {
+  if (value === undefined || value.trim() === '') return fallback
+  if (/^(true|yes|y|1|on|x)$/i.test(value.trim())) return true
+  if (/^(false|no|n|0|off)$/i.test(value.trim())) return false
+  throw new CsvScheduleError('Invalid scheduleEnabled value in CSV; use true or false.')
+}
 
 // A header row maps columns by name (any order, unknown columns ignored). Without one, columns are positional for the given target.
 export const parseCsv = (text: string, extras: ColKey[] = []): Rule[] => {
@@ -57,6 +66,10 @@ export const parseCsv = (text: string, extras: ColKey[] = []): Rule[] => {
       srcZone: get('srcZone') ?? '',
       dstZone: get('dstZone') ?? '',
       routerosChain: (ROUTEROS_CHAINS.find((c) => c.toLowerCase() === chain.toLowerCase()) ?? chain) as Rule['routerosChain'],
+      scheduleEnabled: scheduleEnabled(get('scheduleEnabled'), Boolean(get('scheduleDays') || get('scheduleStart') || get('scheduleEnd'))),
+      scheduleDays: get('scheduleDays') ?? '',
+      scheduleStart: get('scheduleStart') ?? '',
+      scheduleEnd: get('scheduleEnd') ?? '',
       priority: /^\d+$/.test((get('priority') ?? '').trim()) ? (get('priority') ?? '').trim() : '',
       profile: (profiles.find((p) => p.toLowerCase() === (get('profile') ?? '').toLowerCase()) ?? (routeros ? get('profile') ?? 'Any' : 'Any')) as Rule['profile'],
     }
@@ -86,7 +99,9 @@ const cell = (r: Rule, field: string): string => {
 }
 
 export const toCsv = (rules: Rule[], extras: ColKey[] = []): string => {
-  const cols = csvColumns(extras)
+  const scheduleFields: ColKey[] = ['scheduleEnabled', 'scheduleDays', 'scheduleStart', 'scheduleEnd']
+  const hasSchedule = rules.some((r) => r.scheduleEnabled || r.scheduleDays || r.scheduleStart || r.scheduleEnd)
+  const cols = csvColumns([...extras.filter((field) => !scheduleFields.includes(field)), ...(hasSchedule ? scheduleFields : [])])
   return [cols.join(','), ...rules.map((r) => cols.map((c) => quote(cell(r, c))).join(','))].join('\n') + '\n'
 }
 

@@ -25,6 +25,10 @@ export interface Rule {
   srcZone: string
   dstZone: string
   routerosChain: 'Auto' | 'input' | 'forward' | 'output'
+  scheduleEnabled: boolean
+  scheduleDays: string
+  scheduleStart: string
+  scheduleEnd: string
 }
 
 export const ROUTEROS_CHAINS = ['Auto', 'input', 'forward', 'output'] as const
@@ -96,6 +100,10 @@ export const blankRule = (): Rule => ({
   srcZone: '',
   dstZone: '',
   routerosChain: 'Auto',
+  scheduleEnabled: false,
+  scheduleDays: '',
+  scheduleStart: '',
+  scheduleEnd: '',
 })
 
 export const sampleRules = (): Rule[] => [

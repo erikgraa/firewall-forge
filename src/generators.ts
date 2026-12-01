@@ -5,6 +5,7 @@ import { disabledOutputErrors, validate } from './validate'
 import { azureFqdn, AZURE_SCRIPT_WARNING } from './azureFirewall'
 import { mikrotik, mikrotikTerraform } from './routeros'
 import { DEFAULT_NSX_CATEGORY } from './model'
+import { blockedScheduleOutput, iptablesSchedule, scheduleIssues } from './schedule'
 import type { Rule, TargetId } from './model'
 
 export interface Target {
@@ -564,6 +565,8 @@ const iptables = (rules: Rule[]) => {
     if (r.protocol !== 'ANY') base.push(`-p ${r.protocol.toLowerCase()}`)
     if (ports.length === 1) base.push(`--dport ${ports[0]}`)
     else if (ports.length > 1) base.push(`-m multiport --dports ${ports.join(',')}`)
+    const schedule = iptablesSchedule(r)
+    if (schedule) base.push(schedule)
     const comment = `-m comment --comment "${r.name}"`
     const target = { ALLOW: 'ACCEPT', DROP: 'DROP', REJECT: 'REJECT' }[r.action]
     if (r.logging) lines.push([...base, comment, `-j LOG --log-prefix "${r.name}: "`].join(' '))
@@ -1371,6 +1374,8 @@ const generators: Target[] = [
 export const TARGETS: Target[] = generators.map((target) => ({
   ...target,
   generate: (rules, options) => {
+    const scheduleErrors = scheduleIssues(rules, target.id)
+    if (scheduleErrors.length) return blockedScheduleOutput(scheduleErrors, target)
     if (target.id === 'azfw-ps' || target.id === 'azfw-cli') {
       const errors = validate(active(rules), target.id).filter((issue) => issue.level === 'error')
       if (errors.length) return '# BLOCKED: fix Azure rule errors; no configuration generated.\n' + errors.flatMap((issue) => issue.message.split(/[\r\n\u2028\u2029\u0085]/u).map((line) => `# ${line}`)).join('\n') + '\n'
