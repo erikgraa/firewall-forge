@@ -1,0 +1,41 @@
+name: Monitor firewall sources
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firewall-source-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Check release sources
+        run: node scripts/check-sources.mjs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Propose updated observations
+        uses: peter-evans/create-pull-request@v8
+        with:
+          branch: automation/firewall-source-observations
+          add-paths: docs/PROVIDER-RELEASES.md
+          commit-message: 'Update firewall source release observations'
+          title: 'Update firewall source release observations'
+          body: |
+            Automated release observations from the Terraform Registry and firewalld.
+            Review release notes and affected generator behavior separately; these observations do not verify compatibility or change provider constraints.
+            Other sources and inaccessible checks are reported in the workflow summary.

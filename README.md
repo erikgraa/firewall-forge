@@ -164,7 +164,8 @@ npm install
 npm run dev     # 🚀 dev server
 npm test        # 🧪 vitest: generator snapshots and unit tests
 npm run build   # 📦 type-check and production build
-npm run update-providers   # 🔄 refresh Terraform provider versions from the registry
+npm run check-sources      # 🔎 refresh the reviewable source release inventory
+npm run update-providers   # 🔄 propose provider constraints locally; review and validate before committing
 ```
 
 Pushes to `main` deploy to GitHub Pages via `.github/workflows/pages.yml`. 🚢
@@ -185,13 +186,15 @@ See [CHANGELOG.md](CHANGELOG.md) for user-facing changes and the release checkli
 
 The README badge tracks the latest **published GitHub release**, not an unpublished package version or tag alone; badge caches may delay newly published releases. Before 1.0, minor releases may introduce incompatible changes; use patch releases for compatible fixes and document breaking changes/migrations explicitly. Version 0.8.0 is a project maturity baseline, not evidence of eight previous releases or complete live validation across targets. See [docs/SOURCES.md](docs/SOURCES.md) for verification gaps.
 
-Scheduled provider refreshes can rebuild the same app version with newer provider constraints within the supported majors. The footer version is not a unique build identifier or a guarantee of byte-identical artifacts.
+The footer version is not a unique build identifier or a guarantee of byte-identical artifacts.
 
 ## 📚 Product and tool references
 
 See [docs/SOURCES.md](docs/SOURCES.md) for product documentation, output-tool references, version information, and known validation gaps for each supported target.
 
-🔄 **Provider versions stay current:** every Terraform output declares `required_providers` from `src/providers.json`. The Pages workflow runs `scripts/update-providers.mjs` before each build (and weekly on a schedule) to bump each provider to its latest release within the major version we generate for; if the registry is unreachable the committed versions are used. A new *major* version needs a manual update. Dependabot keeps npm packages and GitHub Actions up to date.
+🔎 **Source monitoring:** `.github/workflows/source-monitor.yml` checks the Terraform Registry for each configured provider and the firewalld project's latest GitHub release every Monday at 06:17 UTC, or manually on `main`. It proposes changes to [release observations](docs/PROVIDER-RELEASES.md) in one reusable PR, not generator or constraint changes. GitHub Actions must be allowed to create pull requests in repository settings; branch protection still applies. `GITHUB_TOKEN`-created PRs do not normally trigger other workflows, so reviewers must run appropriate checks themselves. Source failures fail the job, appear in its summary, and leave the inventory and any existing PR unchanged. GitHub may delay scheduled runs or disable them in inactive repositories.
+
+The monitor does not cover the other products, APIs, tools, modules or mutable documentation in [docs/SOURCES.md](docs/SOURCES.md). Release observations do not verify compatibility or live behavior. Review release notes, provider schemas and generated outputs before changing committed constraints; a major change is a manual schema migration. Pages and container builds use committed constraints. `npm run update-providers` is a local helper, not a compatibility check; update related documentation and tests before proposing its changes. Dependabot covers npm packages and GitHub Actions.
 
 ## 🗺️ Roadmap / TODO
 
@@ -256,7 +259,7 @@ docker run --rm -p 8080:8080 ghcr.io/erikgraa/firewall-forge:latest
 podman run --rm -p 8080:8080 ghcr.io/erikgraa/firewall-forge:latest
 ```
 
-Then open http://localhost:8080. The image is a static nginx site (no runtime internet access needed) that runs as a non-root user, so it also works with rootless Podman. It is rebuilt nightly by `.github/workflows/container.yml` so it carries the latest Terraform provider versions, and on relevant changes merged to `main` (application, public assets, dependency/configuration files, build scripts, Docker inputs, or the container workflow). Documentation-only changes do not publish an image. Tags remain `latest`, a UTC date (`YYYYMMDD`) and the short commit SHA (`sha-<commit>`); this does not add a `nightly` tag or release publishing. Build it yourself with `docker build -t firewall-forge .` or `podman build -t firewall-forge .`.
+Then open http://localhost:8080. The image is a static nginx site (no runtime internet access needed) that runs as a non-root user, so it also works with rootless Podman. It is rebuilt nightly by `.github/workflows/container.yml` to refresh the base image, and on relevant changes merged to `main` (application, public assets, dependency/configuration files, build scripts, Docker inputs, or the container workflow). Provider constraints come from the committed source. Documentation-only changes do not publish an image. Tags remain `latest`, a UTC date (`YYYYMMDD`) and the short commit SHA (`sha-<commit>`); this does not add a `nightly` tag or release publishing. Build it yourself with `docker build -t firewall-forge .` or `podman build -t firewall-forge .`.
 
 After a successful publication, the workflow automatically removes versions whose **only** tags are recognized dates or SHA tags and whose creation, update, and dated tags are older than 30 complete days. It preserves `latest`, any existing `nightly`, release/repository tags (including date/SHA-shaped release tags), unknown tags, recent versions, **all untagged manifests**, and manifests referenced by any existing Docker/OCI index or subject (including nested multiarchitecture and attestation children). Untagged preservation is deliberately conservative, so this is not a complete registry garbage collector.
 
