@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { PLATFORMS, TARGETS } from './generators'
 import { highlight } from './highlight'
-import { csvColumns, csvExample, parseCsv, toCsv } from './csv'
+import { CsvScheduleError, csvColumns, csvExample, parseCsv, toCsv } from './csv'
 import { jsonExample, parseJson, toJson } from './json'
 import type { DataFormat, JsonImport } from './json'
 import { validate } from './validate'
@@ -20,6 +20,7 @@ import { generateGroupedOutput } from './groupedOutput'
 import { sectionRuns } from './grouping'
 import { appendSectionedRules, CSV_SECTION_NOTICE, emptySections, hasSections } from './sections'
 import { LEGACY_WORKSPACE_KEY, loadWorkspace, serializeWorkspace, WORKSPACE_KEY } from './workspace'
+import { hasSchedule, hasScheduleData } from './schedule'
 const THEME_KEY = 'fwgen.theme'
 type Theme = 'dark' | 'light'
 
@@ -153,9 +154,12 @@ export default function App() {
     const sameFormat = options.find((t) => t.format === current.format)
     setTarget((sameFormat ?? options[0]).id)
   }
-  const extras = EXTRA_COLUMNS[target]
+  const csvExtras = EXTRA_COLUMNS[target]
+  const showSchedule = current.platform === 'iptables' || rules.some((rule) => hasSchedule(rule) || hasScheduleData(rule))
+  const scheduleFields: ColKey[] = showSchedule ? ['scheduleEnabled', ...(rules.some(hasSchedule) ? ['scheduleDays', 'scheduleStart', 'scheduleEnd'] as ColKey[] : [])] : []
+  const extras = [...csvExtras, ...scheduleFields]
   const gridCols = `${BASE_COLS} ${extras.map((k) => COLUMNS[k].width).join(' ')} 118px`.replace(/\s+/g, ' ')
-  const example = dataFormat === 'csv' ? csvExample(extras) : jsonExample({ target, policyName })
+  const example = dataFormat === 'csv' ? csvExample(csvExtras) : jsonExample({ target, policyName })
   const ext = dataFormat
   const rowStyle = { gridTemplateColumns: gridCols, minWidth: `${1004 + extras.length * 110}px` }
   const issues = useMemo(() => rules.length ? validate(target === 'azfw-ps' || target === 'azfw-cli' ? rules.filter((rule) => rule.enabled) : rules, target) : [], [rules, target])
@@ -223,10 +227,16 @@ export default function App() {
   }
   const exportData = () =>
     dataFormat === 'csv'
-      ? saveFile(toCsv(rules, extras), `firewall-rules-${target}.csv`, 'text/csv')
+      ? saveFile(toCsv(rules, csvExtras), `firewall-rules-${target}.csv`, 'text/csv')
       : saveFile(toJson(rules, { target, policyName, nsxProject, nsxCategory, sections }), `firewall-rules-${target}.json`, 'application/json')
   const doImport = () => {
-    const result: JsonImport = dataFormat === 'csv' ? { rules: parseCsv(csv, extras) } : parseJson(csv, target)
+    let result: JsonImport
+    try {
+      result = dataFormat === 'csv' ? { rules: parseCsv(csv, csvExtras) } : parseJson(csv, target)
+    } catch (error) {
+      if (error instanceof CsvScheduleError) return setImportError(error.message)
+      throw error
+    }
     if (result.error || (!result.rules.length && !result.sections)) return setImportError(result.error ?? 'No rules found.')
     let warnings = result.warnings ?? []
     if (result.sections) {
@@ -310,6 +320,18 @@ export default function App() {
         return <input aria-label={label} value={r.dstZone} placeholder="any" onChange={(e) => patch(r.id, { dstZone: e.target.value })} />
       case 'notes':
         return <input aria-label={label} value={r.notes} placeholder="notes" onChange={(e) => patch(r.id, { notes: e.target.value })} />
+      case 'scheduleEnabled':
+        return (
+          <label className="switch" title={COLUMNS.scheduleEnabled.title}>
+            <input aria-label={`Enable schedule for ${r.name}`} type="checkbox" checked={hasSchedule(r)} onChange={(e) => patch(r.id, { scheduleEnabled: e.target.checked })} />
+            <i />
+          </label>
+        )
+      case 'scheduleDays':
+        return hasSchedule(r) ? <input aria-label={label} title={COLUMNS[key].title} value={r.scheduleDays} placeholder="Every day" onChange={(e) => patch(r.id, { scheduleDays: e.target.value })} /> : null
+      case 'scheduleStart':
+      case 'scheduleEnd':
+        return hasSchedule(r) ? <input aria-label={label} title={COLUMNS[key].title} type="time" value={r[key]} onChange={(e) => patch(r.id, { [key]: e.target.value })} /> : null
     }
   }
 
@@ -349,6 +371,7 @@ export default function App() {
 
           <RuleTemplates rules={rules} target={target} onAdd={addTemplate} />
           {templateNotice && <p className="notice" role="status">{templateNotice.message}</p>}
+          {showSchedule && <p className="notice">Schedule is optional for each rule. Enable it and enter both UTC times; start is inclusive and end is exclusive. Days are comma-separated starting weekdays (Mon,Tue,Wed,Thu,Fri,Sat,Sun); blank means every day. Earlier end times cross midnight. Turning it off removes the time restriction but preserves the fields. Only iptables Shell supports schedules.</p>}
 
           <div className="workspace-tabs" role="tablist" aria-label="Policy workspace view" onKeyDown={(event) => {
             if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home' && event.key !== 'End') return
@@ -508,7 +531,7 @@ export default function App() {
             {dataFormat === 'csv' ? (
               <>
                 <p>
-                  The columns follow the selected target: <code>{csvColumns(extras).join(', ')}</code>. Switch platform or format to get that target's columns. Paste straight from a spreadsheet (tab-separated works too).
+                  The columns follow the selected target: <code>{csvColumns(csvExtras).join(', ')}</code>. Schedule fields are included in exports when present; use headers when importing them. Switch platform or format to get that target's columns. Paste straight from a spreadsheet (tab-separated works too).
                   If the first row is a header, columns are matched by name in any order and unknown columns are ignored; without a header they are read in the order above.
                 </p>
                 <p className="notice">{CSV_SECTION_NOTICE}</p>

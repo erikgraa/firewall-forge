@@ -2,6 +2,7 @@ import { ENDPOINTS, SERVICES, baseTarget } from './model'
 import { routerosIssues } from './routeros'
 import { azureScriptIssues, AZURE_SCRIPT_WARNING } from './azureFirewall'
 import { supportsDisabledRules } from './disabledRules'
+import { hasSchedule, scheduleIssues } from './schedule'
 import type { Rule, TargetId } from './model'
 
 export interface Issue {
@@ -13,8 +14,9 @@ const cidr = /^(\d{1,3}\.){3}\d{1,3}(\/\d{1,2})?$/
 const portRe = /^\d{1,5}(-\d{1,5})?$/
 
 export const validate = (rules: Rule[], target?: TargetId): Issue[] => {
-  if (target === 'mikrotik' || target === 'mikrotik-tf') return routerosIssues(rules, target === 'mikrotik-tf' ? 'terraform' : 'rsc')
-  const issues: Issue[] = []
+  const scheduleErrors: Issue[] = scheduleIssues(rules, target).map((message) => ({ level: 'error', message }))
+  if (target === 'mikrotik' || target === 'mikrotik-tf') return [...scheduleErrors, ...routerosIssues(rules, target === 'mikrotik-tf' ? 'terraform' : 'rsc')]
+  const issues: Issue[] = [...scheduleErrors]
   const names = new Map<string, number>()
   rules.forEach((r, i) => {
     const label = r.name || `Rule ${i + 1}`
@@ -46,7 +48,7 @@ export const validate = (rules: Rule[], target?: TargetId): Issue[] => {
   for (const [name, n] of names) if (name && n > 1) issues.push({ level: 'error', message: `Duplicate rule name "${name}"` })
 
   const enabled = rules.filter((r) => r.enabled)
-  const firstDrop = enabled.findIndex((r) => r.action !== 'ALLOW' && r.source === 'Any' && r.destination === 'Any' && !r.ports.trim())
+  const firstDrop = enabled.findIndex((r) => r.action !== 'ALLOW' && r.source === 'Any' && r.destination === 'Any' && !r.ports.trim() && !hasSchedule(r))
   if (firstDrop >= 0 && firstDrop < enabled.length - 1)
     issues.push({ level: 'warn', message: `"${enabled[firstDrop].name}" is a catch-all drop but is not the last enabled rule — later enabled rules never match` })
   if (target === 'azfw-ps' || target === 'azfw-cli') {

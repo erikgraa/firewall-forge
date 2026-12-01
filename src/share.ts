@@ -2,6 +2,7 @@ import { blankRule, newId } from './model'
 import type { Rule, TargetId } from './model'
 import { restoreSections, serializeSections } from './sections'
 import type { SectionState } from './sections'
+import { hasScheduleData } from './schedule'
 
 export interface ShareState {
   rules: Rule[]
@@ -41,6 +42,7 @@ const compact = (rule: Rule): Partial<Rule> => {
   for (const [key, value] of Object.entries(rule)) {
     if (key !== 'id' && value !== blank[key]) out[key] = value
   }
+  if (!rule.scheduleEnabled && hasScheduleData(rule)) out.scheduleEnabled = false
   return out as Partial<Rule>
 }
 
@@ -59,7 +61,7 @@ export const decodeState = async (fragment: string): Promise<ShareState | null> 
     const bytes = await pipe(fromB64Url(payload), new DecompressionStream('deflate-raw'))
     const data = JSON.parse(new TextDecoder().decode(bytes)) as { t: TargetId; n: string; j?: string; c?: string; s?: unknown; r: Partial<Rule>[] }
     if (!data || !Array.isArray(data.r)) return null
-    const rules = data.r.map((r) => ({ ...blankRule(), ...r, id: newId() }))
+    const rules = data.r.map((r) => ({ ...blankRule(), ...r, scheduleEnabled: r.scheduleEnabled ?? hasScheduleData(r), id: newId() }))
     return {
       target: data.t,
       policyName: data.n ?? 'generated',

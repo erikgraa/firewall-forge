@@ -12,10 +12,88 @@ import { validate } from './validate'
 import { createTemplateRules } from './templates'
 import { supportsDisabledRules } from './disabledRules'
 import { generateGroupedOutput } from './groupedOutput'
+import { loadWorkspace, serializeWorkspace, WORKSPACE_KEY } from './workspace'
 
 const opts: { policyName: string; nsxProject?: string; nsxCategory?: string } = { policyName: 'generated' }
 const out = (id: string, rules: Rule[] = sampleRules(), o = opts) => TARGETS.find((t) => t.id === id)!.generate(rules, o)
 const rule = (over: Partial<Rule>): Rule => ({ ...blankRule(), name: 'r1', ...over })
+
+describe('iptables recurring schedules', () => {
+  const scheduled = (over: Partial<Rule> = {}) => rule({ scheduleEnabled: true, scheduleDays: 'Mon,Fri', scheduleStart: '09:00', scheduleEnd: '17:00', ...over })
+
+  it('adds the same UTC time match to logging and verdict rules without changing unscheduled output', () => {
+    const text = out('iptables', [scheduled({ logging: true })])
+    const commands = text.split('\n').filter((line) => line.startsWith('iptables '))
+    expect(commands).toHaveLength(2)
+    for (const command of commands) expect(command).toContain('-m time --timestart 09:00:00 --timestop 16:59:59 --weekdays Mon,Fri')
+    expect(commands[0]).toContain('-j LOG')
+    expect(commands[1]).toContain('-j ACCEPT')
+    expect(out('iptables', [rule({})])).not.toContain('-m time')
+  })
+
+  it.each([
+    ['Sun', '23:00', '01:00', '--timestart 23:00:00 --timestop 00:59:59 --weekdays Sun --contiguous'],
+    ['Mon', '23:00', '00:00', '--timestart 23:00:00 --timestop 23:59:59 --weekdays Mon'],
+    ['', '00:00', '00:01', '--timestart 00:00:00 --timestop 00:00:59'],
+  ])('handles %s %s to %s', (days, start, end, expected) => {
+    const text = out('iptables', [scheduled({ scheduleDays: days, scheduleStart: start, scheduleEnd: end })])
+    expect(text).toContain(expected)
+    if (end === '00:00' || !days) expect(text).not.toContain('--contiguous')
+    if (!days) expect(text).not.toContain('--weekdays')
+  })
+
+  it.each([
+    { scheduleStart: '', scheduleEnd: '17:00' },
+    { scheduleStart: '25:00' },
+    { scheduleStart: '09:00', scheduleEnd: '09:00' },
+    { scheduleDays: 'Mon,Mon' },
+    { scheduleDays: 'Mon; echo unsafe' },
+  ])('blocks invalid or partial schedules: %o', (fields) => {
+    const rules = [scheduled(fields)]
+    expect(validate(rules, 'iptables').some((issue) => issue.level === 'error')).toBe(true)
+    expect(out('iptables', rules)).toContain('BLOCKED:')
+    expect(out('iptables', rules)).not.toContain('iptables -A')
+    expect(generateGroupedOutput(rules, 'iptables', opts, [], {}, false).blocked).toBe(true)
+  })
+
+  it.each(TARGETS.filter((target) => target.id !== 'iptables'))('blocks schedules for unsupported $id even on disabled rules', (target) => {
+    const rules = [scheduled({ enabled: false })]
+    expect(validate(rules, target.id).some((issue) => issue.message.includes('only in iptables Shell'))).toBe(true)
+    expect(target.generate(rules, opts)).toContain('BLOCKED:')
+    expect(generateGroupedOutput(rules, target.id, opts, [], {}, false).blocked).toBe(true)
+    if (target.format.startsWith('Terraform')) expect(target.generate(rules, opts)).toContain('required_version = "< 0.0.0"')
+  })
+
+  it('preserves schedules across CSV, JSON, workspace and share links, including across target changes', async () => {
+    const rules = [scheduled()]
+    const fields = { scheduleEnabled: true, scheduleDays: 'Mon,Fri', scheduleStart: '09:00', scheduleEnd: '17:00' }
+    expect(parseCsv(toCsv(rules, EXTRA_COLUMNS.windows), EXTRA_COLUMNS.windows)[0]).toMatchObject(fields)
+    expect(parseJson(toJson(rules, { target: 'iptables', policyName: 'demo' })).rules[0]).toMatchObject(fields)
+    const stored = serializeWorkspace({ rules, target: 'iptables', policyName: 'demo' })
+    expect(loadWorkspace({ getItem: (key) => key === WORKSPACE_KEY ? stored : null }).rules[0]).toMatchObject(fields)
+    expect((await decodeState(await encodeState({ rules, target: 'iptables', policyName: 'demo' })))?.rules[0]).toMatchObject(fields)
+    expect(parseJson('[{"name":"bad","scheduleStart":123}]').error).toContain('Invalid schedule')
+  })
+
+  it('keeps schedule opt-in and preserves a switched-off schedule without applying it', async () => {
+    const rules = [scheduled({ scheduleEnabled: false })]
+    const fields = { scheduleEnabled: false, scheduleDays: 'Mon,Fri', scheduleStart: '09:00', scheduleEnd: '17:00' }
+    expect(out('iptables', rules)).not.toContain('-m time')
+    expect(generateGroupedOutput(rules, 'windows', opts, [], {}, false).blocked).toBe(false)
+    expect(parseCsv(toCsv(rules, EXTRA_COLUMNS.iptables), EXTRA_COLUMNS.iptables)[0]).toMatchObject(fields)
+    expect(parseJson(toJson(rules, { target: 'iptables', policyName: 'demo' })).rules[0]).toMatchObject(fields)
+    expect((await decodeState(await encodeState({ rules, target: 'iptables', policyName: 'demo' })))?.rules[0]).toMatchObject(fields)
+  })
+
+  it('enables schedules in older saved and imported rules that predate the switch', () => {
+    const old = { name: 'old', scheduleDays: 'Sun', scheduleStart: '23:00', scheduleEnd: '01:00' }
+    expect(parseJson(JSON.stringify([old])).rules[0].scheduleEnabled).toBe(true)
+    expect(parseCsv('name,scheduleDays,scheduleStart,scheduleEnd\nold,Sun,23:00,01:00')[0].scheduleEnabled).toBe(true)
+    const stored = JSON.stringify({ version: 3, rules: [old] })
+    expect(loadWorkspace({ getItem: (key) => key === WORKSPACE_KEY ? stored : null }).rules[0].scheduleEnabled).toBe(true)
+    expect(() => parseCsv('name,scheduleEnabled,scheduleStart,scheduleEnd\nbad,maybe,09:00,17:00')).toThrow('Invalid scheduleEnabled')
+  })
+})
 
 describe('starter template output', () => {
   it.each(TARGETS)('keeps starter rules valid for $id without modifying the saved policy', (target) => {
@@ -915,7 +993,7 @@ describe('csv import', () => {
     expect(parseCsv(toCsv(rules, extras), extras).map(({ name, enabled }) => ({ name, enabled }))).toEqual([
       { name: 'active', enabled: true }, { name: 'inactive', enabled: false },
     ])
-    const options = { logging: 'true', priority: '17', profile: 'Domain', program: 'server.exe', zone: 'dmz', scope: '/infra/groups/clients', notes: 'retain', srcZone: 'clients', dstZone: 'servers', permanent: 'false', routerosChain: 'forward' }
+    const options = { logging: 'true', priority: '17', profile: 'Domain', program: 'server.exe', zone: 'dmz', scope: '/infra/groups/clients', notes: 'retain', srcZone: 'clients', dstZone: 'servers', permanent: 'false', routerosChain: 'forward', scheduleEnabled: 'false', scheduleDays: '', scheduleStart: '', scheduleEnd: '' }
     const positional = ['legacy', 'Any', 'Any', 'TCP', '22', 'ALLOW', 'Inbound', ...extras.map((field) => options[field])].join(',')
     const expected = Object.fromEntries(extras.map((field) => [field, ['logging', 'permanent'].includes(field) ? options[field] === 'true' : options[field]]))
     expect(parseCsv(positional, extras)[0]).toMatchObject({ name: 'legacy', enabled: true, ...expected })
