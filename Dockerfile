@@ -3,9 +3,8 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
-# Tests run against the committed provider versions (snapshots), then versions are refreshed from the
-# registry (kept as committed if it is unreachable) before the production build.
-RUN npm test && npm run update-providers && npm run build
+# Test and build with the same committed provider constraints.
+RUN npm test && npm run build
 
 FROM nginxinc/nginx-unprivileged:stable-alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf
