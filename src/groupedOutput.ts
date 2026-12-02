@@ -1,6 +1,7 @@
 import { TARGETS } from './generators'
 import { disabledRuleWarning } from './disabledRules'
 import { disabledOutputErrors, validate } from './validate'
+import { scheduleIssues } from './schedule'
 import type { Options } from './generators'
 import type { RuleSection } from './grouping'
 import type { Rule, TargetId } from './model'
@@ -82,6 +83,8 @@ export function generateGroupedOutput(
   const block = (reason: string) => result(comment(`Grouped output blocked: ${reason}`) + '\n', [reason, unverified], true)
   if (!rules.length) return result('')
   const target = TARGETS.find((candidate) => candidate.id === targetId)!
+  const scheduleErrors = scheduleIssues(rules, targetId)
+  if (scheduleErrors.length) return result(target.generate(rules, options), scheduleErrors, true)
   const errors = targetId === 'azfw-ps' || targetId === 'azfw-cli'
     ? validate(rules.filter((rule) => rule.enabled), targetId).filter((issue) => issue.level === 'error')
     : disabledOutputErrors(rules, targetId)

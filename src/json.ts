@@ -2,6 +2,7 @@ import { ROUTEROS_CHAINS, blankRule, newId, sampleRules } from './model'
 import type { Rule, TargetId } from './model'
 import { restoreSections, serializeSections } from './sections'
 import type { SectionState } from './sections'
+import { hasScheduleData } from './schedule'
 
 interface JsonMeta {
   target: TargetId
@@ -57,6 +58,11 @@ export const parseJson = (text: string, target?: TargetId): JsonImport => {
   if (list.some((item) => item !== null && typeof item === 'object' && 'routerosChain' in item && !ROUTEROS_CHAINS.includes(item.routerosChain as Rule['routerosChain'])))
     return { rules: [], error: 'Invalid RouterOS chain: use Auto, input, forward or output.' }
 
+  if (list.some((item) => item !== null && typeof item === 'object' && ['scheduleDays', 'scheduleStart', 'scheduleEnd'].some((key) => key in item && typeof (item as Record<string, unknown>)[key] !== 'string')))
+    return { rules: [], error: 'Invalid schedule fields: weekdays and times must be strings.' }
+  if (list.some((item) => item !== null && typeof item === 'object' && 'scheduleEnabled' in item && typeof item.scheduleEnabled !== 'boolean'))
+    return { rules: [], error: 'Invalid schedule enabled value: use true or false.' }
+
   const defaults = blankRule() as unknown as Record<string, unknown>
   const exportTarget = !Array.isArray(data) ? (data as { target?: unknown } | null)?.target : undefined
   const routeros = target === 'mikrotik' || target === 'mikrotik-tf' || exportTarget === 'mikrotik' || exportTarget === 'mikrotik-tf'
@@ -83,6 +89,7 @@ export const parseJson = (text: string, target?: TargetId): JsonImport => {
         if (allowed && !allowed.includes(value as string)) continue
         out[key] = value
       }
+      if (!('scheduleEnabled' in item)) out.scheduleEnabled = hasScheduleData(item as Partial<Rule>)
       return out as unknown as Rule
     })
   if (!rules.length && list.length) return { rules: [], error: 'No rules found in the JSON.' }

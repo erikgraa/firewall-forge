@@ -9,6 +9,36 @@ import { emptySections } from './sections'
 
 afterEach(() => vi.unstubAllGlobals())
 
+describe('iptables schedule editor', () => {
+  it.each(['iptables', 'windows', 'iptables-ansible'] as const)('shows schedule fields and handles %s output', (target) => {
+    const rules = [{ ...blankRule(), name: 'scheduled-demo', scheduleEnabled: true, scheduleDays: 'Sun', scheduleStart: '23:00', scheduleEnd: '01:00' }]
+    const stored = serializeWorkspace({ rules, target, policyName: 'demo' })
+    vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'fwgen.theme' ? 'light' : key === WORKSPACE_KEY ? stored : null })
+    const markup = renderToStaticMarkup(<App />).replace(/<svg class="button-icon"[\s\S]*?<\/svg>/g, '')
+    expect(markup).toContain('Days (UTC) for scheduled-demo')
+    expect(markup).toContain('Start (UTC) for scheduled-demo')
+    expect(markup).toContain('End (UTC) for scheduled-demo')
+    if (target === 'iptables') {
+      expect(markup).toContain('--contiguous')
+      expect(markup).not.toContain('disabled="">Copy</button>')
+    } else {
+      expect(markup).toContain('supported only in iptables Shell')
+      expect(markup).toContain('disabled="">Copy</button>')
+      expect(markup).toContain('disabled="">Download')
+    }
+  })
+
+  it('starts with the per-rule schedule switch off and hides schedule fields', () => {
+    const rules = [{ ...blankRule(), name: 'plain-demo' }]
+    const stored = serializeWorkspace({ rules, target: 'iptables', policyName: 'demo' })
+    vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'fwgen.theme' ? 'light' : key === WORKSPACE_KEY ? stored : null })
+    const markup = renderToStaticMarkup(<App />)
+    expect(markup).toContain('Enable schedule for plain-demo')
+    expect(markup).not.toContain('Start (UTC) for plain-demo')
+    expect(markup).not.toContain('-m time')
+  })
+})
+
 describe('persisted section workspace', () => {
   it.each(['windows', 'nsx', 'fmc'] as const)('%s restores named sections on reload and shows relevant CSV metadata-loss disclosure', (target) => {
     const rules = [{ ...blankRule(), id: 'saved-a', name: 'first' }, { ...blankRule(), id: 'saved-b', name: 'second', enabled: false }]

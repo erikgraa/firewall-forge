@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { manifestReferences, paginate, planRetention, runRetention } from './container-retention.mjs'
+import { containerVersion } from './container-version.mjs'
 
 const now = Date.parse('2026-11-10T12:00:00Z')
 const old = '2026-09-01T00:00:00Z'
@@ -53,7 +54,7 @@ describe('container retention selection', () => {
       version(1, ['20260901', 'sha-abcdef0']), version(2, ['sha-abcdef1']),
       version(3, ['20260901', 'latest']), version(4, ['nightly', 'sha-abcdef2']),
       version(5, ['v1.2.3', '20260901']), version(6, ['custom']), version(7, []),
-      version(8, ['20260901', 'sha-ABCDEF0']), version(9, ['20260230']),
+      version(8, ['20260901', 'sha-ABCDEF0']), version(9, ['20260230']), version(10, ['0.9.0', '20260901']),
     ])).toEqual([1, 2])
   })
 
@@ -189,6 +190,16 @@ describe('retention API and dry-run integration', () => {
 
 describe('container workflow contract', () => {
   const workflow = readFileSync(new URL('../.github/workflows/container.yml', import.meta.url), 'utf8')
+  it('uses the exact package version as a valid image tag', () => {
+    const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+    expect(containerVersion(version)).toBe(version)
+    expect(containerVersion('1.2.3-rc.1')).toBe('1.2.3-rc.1')
+    for (const invalid of ['', '.1.2.3', '1.2.3+build', '1.2.3\n', '1.2.3\nother', 'a'.repeat(129), null]) {
+      expect(() => containerVersion(invalid)).toThrow('cannot be used unchanged')
+    }
+    expect(workflow).toContain('node scripts/container-version.mjs')
+    expect(workflow).toContain('type=raw,value=${{ steps.version.outputs.version }}')
+  })
   it('preserves the nightly schedule and existing publication tags, and serializes publishers', () => {
     expect(workflow).toContain("cron: '30 2 * * *'")
     for (const tag of ['type=raw,value=latest', "type=raw,value={{date 'YYYYMMDD'}}", 'type=sha,format=short']) expect(workflow).toContain(tag)

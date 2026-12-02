@@ -3,6 +3,7 @@ import { blankRule, newId, normalizeNsxCategory } from './model'
 import type { Rule, TargetId } from './model'
 import { emptySections, restoreSections, serializeSections } from './sections'
 import type { SectionState } from './sections'
+import { hasScheduleData } from './schedule'
 
 export const WORKSPACE_KEY = 'fwgen.v3'
 export const LEGACY_WORKSPACE_KEY = 'fwgen.v2'
@@ -40,7 +41,7 @@ export function loadWorkspace(storage: Pick<Storage, 'getItem'>): Workspace & { 
       const item = value as Partial<Rule>
       const id = typeof item.id === 'string' && item.id && !Object.hasOwn(Object.prototype, item.id) && !ids.has(item.id) ? item.id : newId()
       ids.add(id)
-      return [{ ...blankRule(), ...item, id }]
+      return [{ ...blankRule(), ...item, scheduleEnabled: item.scheduleEnabled ?? hasScheduleData(item), id }]
     })
     const restored = restoreSections(current ? data.sections ?? null : undefined, rules, sourceIndexes, data.rules.length)
     return {
